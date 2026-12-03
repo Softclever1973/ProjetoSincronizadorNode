@@ -137,7 +137,8 @@ const TABELAS = [
   // ── Cadastros base ──────────────────────────────────────────────────────────
   tabela({ nome: 'CENTROS_DE_CUSTO', pk: 'CODIGO_CENTRO_DE_CUSTO', grupo: GRUPOS.CADASTROS }),
   tabela({ nome: 'CLASSIFICACOES', pk: 'ID_CLASSIFICACAO', grupo: GRUPOS.CADASTROS }),
-  tabela({ nome: 'CODIGOS_REGIMES_TRIBUTARIOS', pk: 'ID_CODIGO_REGIME_TRIBUTARIO', grupo: GRUPOS.CADASTROS }),
+  // Opções do "Regime de Tributação" do cliente no site.
+  tabela({ nome: 'CODIGOS_REGIMES_TRIBUTARIOS', pk: 'ID_CODIGO_REGIME_TRIBUTARIO', grupo: GRUPOS.CADASTROS, defaultAtivo: true }),
   tabela({ nome: 'CONTAS', pk: 'REDUZIDO', grupo: GRUPOS.CADASTROS }),
   tabela({ nome: 'DEPARTAMENTOS', pk: 'SIGLA_DEPARTAMENTO', grupo: GRUPOS.CADASTROS }),
   // Lista de preços: parâmetro 117 = S indica que o cliente usa o recurso.
