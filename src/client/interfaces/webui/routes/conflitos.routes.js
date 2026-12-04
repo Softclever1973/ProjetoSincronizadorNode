@@ -1,5 +1,5 @@
 const express = require('express');
-const { listarPendentes, resolverConflito, lerTodos } = require('#client/infrastructure/persistence/conflitos.js');
+const { listarPendentes, resolverConflito, resolverConflitos, lerTodos } =require('#client/infrastructure/persistence/conflitos.js');
 const { getConnection, query: dbQuery, execute: dbExecute, closeConnection } = require('#client/infrastructure/firebird/db.js');
 const { gerarNovoPK: utilGerarPK } = require('#client/infrastructure/firebird/db-utils.js');
 const { aplicarRegistroLocal } = require('#client/application/syncEngine/resolverConflito.js');
@@ -24,7 +24,7 @@ function criarConflitosRouter(contexto) {
     try { db = await getConnection(); } catch (e) {
       return res.status(503).json({ ok: false, message: `Firebird indisponível: ${e.message}` });
     }
-    let descartados = 0;
+    const feitos = [];
     try {
       for (const c of alvos) {
         const versao = c.versaoServidor.ID_ULTIMA_ATUALIZACAO_MATRIZ;
@@ -35,14 +35,15 @@ function criarConflitosRouter(contexto) {
             [c.tabela, c.pkValor, versao]
           );
         }
-        resolverConflito(c.id, 'sem_diferenca');
-        descartados++;
+        feitos.push(c.id);
       }
-      console.log(`[Conflitos] ${descartados} conflito(s) sem diferença real descartado(s) pela web UI`);
-      res.json({ ok: true, descartados });
+      console.log(`[Conflitos] ${feitos.length} conflito(s) sem diferença real descartado(s) pela web UI`);
+      res.json({ ok: true, descartados: feitos.length });
     } catch (e) {
-      res.status(500).json({ ok: false, message: `${e.message} (${descartados} já descartado(s))` });
+      res.status(500).json({ ok: false, message: `${e.message} (${feitos.length} já descartado(s))` });
     } finally {
+      // Grava o conflitos.json uma vez só, com os que já tiveram a versão registrada.
+      try { resolverConflitos(feitos, 'sem_diferenca'); } catch (e) { console.error(`[Conflitos] falha ao gravar descarte: ${e.message}`); }
       await closeConnection(db);
     }
   });
