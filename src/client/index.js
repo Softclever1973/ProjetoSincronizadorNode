@@ -39,12 +39,15 @@ function encerrarComErro(err) {
     '',
     err.message,
     '',
-    'Verifique o arquivo de configuração (config.enc ou .env) na pasta do executável.',
+    err.dica ?? 'Verifique o arquivo de configuração (config.enc ou .env) na pasta do executável.',
+    `Detalhes em: ${CRASH_PATH}`,
     '',
   ];
   console.error(linhas.join('\n'));
 
   try { fs.appendFileSync(CRASH_PATH, `[${new Date().toISOString()}] ${err.stack || err.message}\n`); } catch { /* sem saída */ }
+  // Em segundo plano (bandeja/inicialização do Windows) não há console: avisa por notificação.
+  try { require('./infrastructure/notificar').notificarToast('Sincronizador não iniciou', `${err.message} Detalhes em crash.log, na pasta do programa.`); } catch { /* sem saída */ }
 
   if (process.stdin.isTTY) {
     console.error('Pressione Enter para fechar...');
@@ -224,6 +227,19 @@ async function main() {
   const INTERVALO_MS = parseInt((process.env.INTERVALO_MS || '30000').replace(/_/g, ''), 10);
   const PORTA_WEBUI = 3001;
   const INTERVALO_ATUALIZACAO_MS = 10 * 60 * 1000; // 10min — 6 checagens/hora por cliente, bem abaixo do rate-limit (60/hora)
+
+  // Duas instâncias sincronizariam o mesmo Firebird em dobro: a segunda não sobe. Numa troca de versão espera a antiga sair.
+  const { aguardarSemOutraInstancia, talvezSincronizador } = require('./infrastructure/instanciaUnica');
+  const emAtualizacao = isPackaged && !!lerEstadoPendente(process.execPath);
+  const ocupante = await aguardarSemOutraInstancia(PORTA_WEBUI, { esperaMs: emAtualizacao ? 30000 : 5000 });
+  if (talvezSincronizador(ocupante)) {
+    const erro = ocupante === 'sincronizador'
+      ? new Error('O Sincronizador já está aberto neste computador.')
+      : new Error(`A porta ${PORTA_WEBUI} está presa por um programa que não responde — provavelmente outro Sincronizador ocupado ou travado.`);
+    erro.dica = `Use o que já está rodando (ícone na bandeja ou http://localhost:${PORTA_WEBUI}). Se não achar, feche o client.exe pelo Gerenciador de Tarefas antes de abrir de novo.`;
+    encerrarComErro(erro);
+    return;
+  }
 
   let rodando = false;
   // Tabelas cuja existência no servidor já foi garantida (ou tentada) nesta execução do
@@ -530,6 +546,7 @@ async function main() {
   iniciarWebUI(PORTA_WEBUI, contextoSync);
 
   // Tenta conectar ao Firebird — repete até conseguir (banco pode estar iniciando)
+  let avisouFirebird = false;
   while (true) {
     try {
       const db = await getConnection();
@@ -538,6 +555,9 @@ async function main() {
     } catch (e) {
       log(`Firebird indisponível: ${e.message} — tentando novamente em 30s...`);
       salvarErro({ operacao: 'firebird', mensagem: e.message });
+      // Avisa uma vez: sem isso, em segundo plano, o client fica tentando sem ninguém saber.
+      if (!avisouFirebird) notificarToast('Sincronizador sem acesso ao banco', `Não foi possível conectar ao Firebird (${e.message}). Tentando de novo a cada 30s — veja http://localhost:${PORTA_WEBUI}/erros.`);
+      avisouFirebird = true;
       await new Promise(r => setTimeout(r, 30000));
     }
   }

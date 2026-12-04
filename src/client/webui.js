@@ -11,6 +11,9 @@ const { criarAtualizacaoRouter } = require('./interfaces/webui/routes/atualizaca
 const { criarEventosRouter } = require('./interfaces/webui/routes/eventos.routes');
 const { criarControleRouter } = require('./interfaces/webui/routes/controle.routes');
 const { estadoPausa } = require('./application/syncEngine/controle');
+const { IDENTIFICACAO } = require('./infrastructure/instanciaUnica');
+const { notificarToast } = require('./infrastructure/notificar');
+const { salvarErro } = require('./infrastructure/persistence/erros');
 
 const PORTA_PADRAO = 3001;
 
@@ -21,6 +24,9 @@ function iniciarWebUI(porta = PORTA_PADRAO, contexto = {}) {
   app.use(express.static(path.join(__dirname, 'public')));
   app.use(express.json());
   app.use(express.urlencoded({ extended: false }));
+
+  // Pública: outra instância que está abrindo descobre que esta já está rodando.
+  app.get('/instancia', (req, res) => res.json({ app: IDENTIFICACAO, pid: process.pid }));
 
   // ── Rotas públicas: login / logout ────────────────────────────────────────
   app.get('/login', (req, res) => {
@@ -96,7 +102,10 @@ function iniciarWebUI(porta = PORTA_PADRAO, contexto = {}) {
       if (err.code === 'EADDRINUSE' && tentativasRestantes > 0) {
         setTimeout(() => escutar(tentativasRestantes - 1), 1000);
       } else {
-        console.error(`[WEBUI] Nao foi possivel escutar na porta ${porta}: ${err.message}`);
+        const msg = `A tela do Sincronizador (http://localhost:${porta}) não abriu: ${err.code === 'EADDRINUSE' ? `a porta ${porta} está em uso por outro programa` : err.message}. A sincronização continua, mas conflitos e erros só ficam no client.log.`;
+        console.error(`[WEBUI] ${msg}`);
+        try { salvarErro({ operacao: 'webui', mensagem: msg }); } catch { /* segue */ }
+        notificarToast('Sincronizador', msg);
       }
     });
   };

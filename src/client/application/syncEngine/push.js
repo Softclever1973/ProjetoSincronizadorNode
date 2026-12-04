@@ -331,7 +331,7 @@ async function empurrarTabela(db, baseURI, idLoja, configTabela, log = console.l
   }
 
   if (total.enviado > 0) log(`[${nome}] ${total.enviado} registro(s) enviado(s) ao servidor`);
-  if (total.conflito > 0) log(`[${nome}] ${total.conflito} conflito(s) — acesse http://localhost:<porta_webui>/conflitos`);
+  if (total.conflito > 0) log(`[${nome}] ${total.conflito} conflito(s) — acesse http://localhost:3001/ (aba Conflitos)`);
   if (interrompido) log(`[${nome}] envio ${envioEstaPausado() ? 'pausado' : cargaEstaPausada() ? 'da carga pausado' : 'interrompido'} pelo operador`);
   // Sem nenhum envio no lote (tudo falhou) ou com falha de rede, não força ciclo imediato — evita laço.
   return { temMais: !interrompido && !falhaRede && pendentes.length === LOTE_PUSH && total.enviado + total.conflito > 0 };
