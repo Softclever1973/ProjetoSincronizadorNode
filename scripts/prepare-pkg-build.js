@@ -19,6 +19,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 const ROOT       = path.resolve(__dirname, '..');
 const SRC        = path.join(ROOT, 'src');
@@ -73,8 +74,27 @@ function copiarDiretorio(dirOrigem, dirDestino) {
 fs.rmSync(STAGE, { recursive: true, force: true });
 copiarDiretorio(SRC, STAGE_SRC);
 
+// Versão gravada no .exe: no CI vem da tag (build.yml já rodou npm version); local, sai do git.
+function versaoDoBuild() {
+  if (process.env.GITHUB_ACTIONS) return pkgJson.version;
+  let descr;
+  try {
+    descr = execFileSync('git', ['describe', '--tags', '--match', 'v*', '--long', '--dirty'], { cwd: ROOT, encoding: 'utf8' }).trim();
+  } catch {
+    console.warn('[prepare-pkg-build] git describe falhou — build marcado como local para não atualizar sozinho.');
+    return `${pkgJson.version}-local`;
+  }
+  // v7.1.1-beta.1-3-gabc1234-dirty → tag v7.1.1-beta.1, 3 commits depois, com alterações não commitadas.
+  const m = descr.match(/^v(.+)-(\d+)-g([0-9a-f]+)(-dirty)?$/);
+  if (!m) return `${pkgJson.version}-local`;
+  const [, tag, commits, sha, sujo] = m;
+  if (commits === '0' && !sujo) return tag;
+  // Build fora de uma tag exata conta como versão de teste (tem "-"): nunca se atualiza sozinho.
+  return `${tag}${tag.includes('-') ? '.' : '-'}local.${commits}.g${sha}${sujo ? '.dirty' : ''}`;
+}
+
 // package.json staged: sem "imports" (não é mais necessário — tudo já virou relativo).
-const pkgStaged = { ...pkgJson };
+const pkgStaged = { ...pkgJson, version: versaoDoBuild() };
 delete pkgStaged.imports;
 fs.writeFileSync(path.join(STAGE, 'package.json'), JSON.stringify(pkgStaged, null, 2), 'utf8');
 
@@ -87,4 +107,4 @@ if (fs.existsSync(nodeModulesOrigem)) {
   console.warn('[prepare-pkg-build] node_modules não encontrado em ' + ROOT + ' — rode npm install antes de compilar.');
 }
 
-console.log(`[prepare-pkg-build] Staged em ${STAGE}`);
+console.log(`[prepare-pkg-build] Staged em ${STAGE} — versão ${pkgStaged.version}`);

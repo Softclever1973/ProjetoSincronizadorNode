@@ -18,22 +18,24 @@ const opcoes = {
   password: process.env.FIREBIRD_PASSWORD,
 };
 
-// "Your user name and password are not defined" às vezes não é credencial errada de
-// verdade — é uma corrida de handshake quando um detach() de outra conexão (ex.: a
-// escrita em background de salvarErro() em erros.js) chega ao Firebird quase junto com
-// este attach(). Retry curto só pra essa mensagem específica; qualquer outro erro
-// (credencial de fato errada, banco fora do ar) rejeita na primeira tentativa mesmo.
-function getConnection(tentativasRestantes = 2) {
-  return attachComTimeout(opcoes).catch(err => {
-    if (tentativasRestantes > 0 && /user name and password are not defined/i.test(err.message)) {
-      return new Promise((resolve, reject) => {
-        setTimeout(() => {
-          getConnection(tentativasRestantes - 1).then(resolve, reject);
-        }, 500);
-      });
+// "Your user name and password are not defined" às vezes não é credencial errada: o login SRP do
+// node-firebird falha ao acaso (~1/256) e o Firebird às vezes recusa por alguns segundos.
+// Só essa mensagem é repetida, com espera crescente; outro erro rejeita na primeira tentativa.
+const ESPERAS_LOGIN_MS = [1000, 3000, 5000];
+const ehFalhaLogin = err => /user name and password are not defined/i.test(err?.message ?? '');
+
+async function getConnection(esperas = ESPERAS_LOGIN_MS) {
+  for (let tentativa = 0; ; tentativa++) {
+    try {
+      const db = await attachComTimeout(opcoes);
+      if (tentativa > 0) console.log(`[Firebird] login aceito na tentativa ${tentativa + 1}`);
+      return db;
+    } catch (err) {
+      if (!ehFalhaLogin(err) || tentativa >= esperas.length) throw err;
+      console.log(`[Firebird] login recusado (tentativa ${tentativa + 1}/${esperas.length + 1}) — tentando de novo em ${esperas[tentativa] / 1000}s`);
+      await new Promise(r => setTimeout(r, esperas[tentativa]));
     }
-    throw err;
-  });
+  }
 }
 
 function query(db, sql, params = []) {

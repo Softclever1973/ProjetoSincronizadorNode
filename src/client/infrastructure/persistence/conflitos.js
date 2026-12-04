@@ -6,20 +6,59 @@ const emitter = new EventEmitter();
 
 const ARQUIVO = path.join(process.cwd(), 'conflitos.json');
 
+// Atraso da gravação: uma rajada de conflitos (carga inicial) vira uma gravação só.
+const ATRASO_GRAVACAO_MS = 3000;
+
+// Lista em memória: o arquivo pode ter dezenas de MB e relê-lo a cada página travava o client.
+let _cache = null;
+let _timer = null;
+let _gravando = null;
+let _sujo = false;
+
 function lerTodos() {
-  if (!fs.existsSync(ARQUIVO)) return [];
+  if (_cache) return _cache;
   try {
-    return JSON.parse(fs.readFileSync(ARQUIVO, 'utf8'));
+    _cache = fs.existsSync(ARQUIVO) ? JSON.parse(fs.readFileSync(ARQUIVO, 'utf8')) : [];
   } catch {
-    return [];
+    _cache = [];
   }
+  return _cache;
+}
+
+function _gravarSincrono() {
+  if (_timer) { clearTimeout(_timer); _timer = null; }
+  if (!_sujo || !_cache) return;
+  const tmp = ARQUIVO + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(_cache), 'utf8');
+  fs.renameSync(tmp, ARQUIVO);
+  _sujo = false;
+}
+
+// Grava em segundo plano; se outra gravação estiver em curso, reagenda.
+async function gravarAgora() {
+  if (_timer) { clearTimeout(_timer); _timer = null; }
+  if (_gravando) { await _gravando; return gravarAgora(); }
+  if (!_sujo || !_cache) return;
+  _sujo = false;
+  const tmp = ARQUIVO + '.tmp';
+  _gravando = fs.promises.writeFile(tmp, JSON.stringify(_cache), 'utf8')
+    .then(() => fs.promises.rename(tmp, ARQUIVO))
+    .catch(e => { _sujo = true; console.error(`[Conflitos] falha ao gravar conflitos.json: ${e.message}`); })
+    .finally(() => { _gravando = null; });
+  await _gravando;
 }
 
 function salvar(lista) {
-  const tmp = ARQUIVO + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(lista, null, 2), 'utf8');
-  fs.renameSync(tmp, ARQUIVO);
+  _cache = lista;
+  _sujo = true;
+  if (!_timer) {
+    _timer = setTimeout(() => { _timer = null; gravarAgora(); }, ATRASO_GRAVACAO_MS);
+    _timer.unref?.();
+  }
 }
+
+// Ao encerrar (atualização, troca de empresa, Ctrl+C), grava o que ainda estiver só na memória.
+process.on('exit', () => { try { _gravarSincrono(); } catch { /* sem como avisar na saída */ } });
 
 /**
  * Persiste um novo conflito detectado durante o envio ao servidor.
@@ -86,6 +125,22 @@ function resolverConflito(id, escolha) {
   return lista[idx];
 }
 
+// Resolve vários conflitos lendo e gravando o arquivo uma vez só (ele pode ter dezenas de MB).
+function resolverConflitos(ids, escolha) {
+  const alvos = new Set(ids);
+  if (alvos.size === 0) return 0;
+  const lista = lerTodos();
+  const agora = new Date().toISOString();
+  let n = 0;
+  for (const c of lista) {
+    if (!alvos.has(c.id) || c.resolvido) continue;
+    Object.assign(c, { resolvido: true, escolha, resolvidoEm: agora });
+    n++;
+  }
+  if (n) salvar(lista);
+  return n;
+}
+
 /**
  * Persiste múltiplos conflitos de uma vez, otimizando o I/O.
  */
@@ -109,7 +164,7 @@ function salvarLoteConflitos(lote) {
  * Apaga todos os conflitos (usada na troca de empresa para limpar dados da empresa anterior).
  */
 function clearConflitos() {
-  try { salvar([]); } catch { /* falha silenciosa */ }
+  try { salvar([]); _gravarSincrono(); } catch { /* falha silenciosa */ }
 }
 
 module.exports = {
@@ -118,7 +173,9 @@ module.exports = {
   salvarLoteConflitos,
   listarPendentes,
   resolverConflito,
+  resolverConflitos,
   lerTodos,
   clearConflitos,
+  gravarAgora,
   emitter,
 };
